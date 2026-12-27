@@ -561,7 +561,7 @@ import LibGEOS: Point
         # Parts taken over by their parent are freed only with the parent
         part = LibGEOS.readgeom("POINT (1 2)")
         multi = MultiPoint(
-            LibGEOS.createCollection(LibGEOS.GEOS_MULTIPOINT, [LibGEOS._take_ptr(part)]),
+            LibGEOS.createCollection(LibGEOS.GEOS_MULTIPOINT, [LibGEOS._take_and_invalidate_ptr!(part)]),
         )
         @test part.ptr == C_NULL
         finalize(part)

@@ -155,8 +155,8 @@ function GI.convert(::Type{Point}, ::PointTrait, geom; context = get_global_cont
     return Point(createPoint(seq, context), context)
 end
 # Parent geometries are built from their converted parts with `_convert_part` and
-# `_take_ptr`. Copying the parts into the parent instead would leave them to the
-# garbage collector, which doesn't see GEOS memory. All parts are converted before
+# `_take_and_invalidate_ptr!`. Copying the parts into the parent instead would leave them
+# to the garbage collector, which doesn't see GEOS memory. All parts are converted before
 # any pointer is taken, so if a part fails to convert, the others are still freed.
 
 # Convert `geom` to a new LibGEOS `T`, cloning it if it already is one.
@@ -165,8 +165,9 @@ function _convert_part(T, trait, geom, context)
     return converted === geom ? T(cloneGeom(geom, context), context) : converted
 end
 
-# Take the pointer of a converted part, which the parent geometry takes over.
-function _take_ptr(part)
+# Move the pointer of a converted part to the parent geometry, which now owns it.
+# The part is unusable afterwards.
+function _take_and_invalidate_ptr!(part)
     ptr = part.ptr
     part.ptr = C_NULL  # so that its finalizer doesn't free the part
     return ptr
@@ -181,7 +182,7 @@ function GI.convert(
     context = get_global_context(),
 )
     points = [_convert_part(Point, PointTrait(), p, context) for p in GI.getpoint(t, geom)]
-    ptrs = GEOSGeom[_take_ptr(p) for p in points]
+    ptrs = GEOSGeom[_take_and_invalidate_ptr!(p) for p in points]
     return MultiPoint(createCollection(GEOS_MULTIPOINT, ptrs, context), context)
 end
 GI.convert(::Type{LineString}, ::LineStringTrait, geom::LineString; context = nothing) =
@@ -222,7 +223,7 @@ function GI.convert(
 )
     linestrings =
         [_convert_part(LineString, LineStringTrait(), g, context) for g in getgeom(geom)]
-    ptrs = GEOSGeom[_take_ptr(g) for g in linestrings]
+    ptrs = GEOSGeom[_take_and_invalidate_ptr!(g) for g in linestrings]
     return MultiLineString(createCollection(GEOS_MULTILINESTRING, ptrs, context), context)
 end
 GI.convert(::Type{Polygon}, ::PolygonTrait, geom::Polygon; context = nothing) = geom
@@ -230,8 +231,9 @@ function GI.convert(::Type{Polygon}, ::PolygonTrait, geom; context = get_global_
     exterior = _convert_part(LinearRing, LinearRingTrait(), GI.getexterior(geom), context)
     holes =
         [_convert_part(LinearRing, LinearRingTrait(), g, context) for g in GI.gethole(geom)]
-    ptrs = GEOSGeom[_take_ptr(g) for g in holes]
-    return Polygon(createPolygon(_take_ptr(exterior), ptrs, context), context)
+    ptrs = GEOSGeom[_take_and_invalidate_ptr!(g) for g in holes]
+    exterior_ptr = _take_and_invalidate_ptr!(exterior)
+    return Polygon(createPolygon(exterior_ptr, ptrs, context), context)
 end
 GI.convert(
     ::Type{MultiPolygon},
@@ -247,7 +249,7 @@ function GI.convert(
 )
     polygons =
         [_convert_part(Polygon, PolygonTrait(), g, context) for g in GI.getgeom(geom)]
-    ptrs = GEOSGeom[_take_ptr(g) for g in polygons]
+    ptrs = GEOSGeom[_take_and_invalidate_ptr!(g) for g in polygons]
     return MultiPolygon(createCollection(GEOS_MULTIPOLYGON, ptrs, context), context)
 end
 GI.convert(
@@ -266,7 +268,7 @@ function GI.convert(
         _convert_part(geointerface_geomtype(GI.trait(g)), GI.trait(g), g, context) for
         g in GI.getgeom(geom)
     ]
-    ptrs = GEOSGeom[_take_ptr(g) for g in geometries]
+    ptrs = GEOSGeom[_take_and_invalidate_ptr!(g) for g in geometries]
     return GeometryCollection(
         createCollection(GEOS_GEOMETRYCOLLECTION, ptrs, context),
         context,
